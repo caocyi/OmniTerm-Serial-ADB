@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtGui import QKeyEvent, QWheelEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -79,6 +79,71 @@ class HistoryLineEdit(QLineEdit):
             else:
                 self._idx = len(self._history)
                 self.clear()
+            return
+        super().keyPressEvent(event)
+
+
+class BaudComboBox(QComboBox):
+    """Editable baud-rate ComboBox supporting wheel/arrow stepping and full-digit display."""
+
+    def __init__(self, baud_list: List[int], parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._baud_list = sorted(baud_list)
+        self.setEditable(True)
+        for b in self._baud_list:
+            self.addItem(str(b), b)
+        self.setMaxVisibleItems(14)
+        self.setMinimumContentsLength(8)
+        self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.setMinimumWidth(112)
+        if self.view() is not None:
+            self.view().setMinimumWidth(120)
+        self.setCurrentText("115200")
+        self.currentTextChanged.connect(self._keep_left_visible)
+
+    def _keep_left_visible(self, _text: str) -> None:
+        le = self.lineEdit()
+        if le is not None and not le.hasFocus():
+            le.setCursorPosition(0)
+
+    def step_baud(self, direction: int) -> int:
+        """Step to next higher (direction > 0) or lower (direction < 0) standard baud rate."""
+        try:
+            cur = int(self.currentText().strip())
+        except ValueError:
+            cur = 115200
+
+        if direction > 0:
+            nxt = next((b for b in self._baud_list if b > cur), self._baud_list[-1])
+        else:
+            nxt = next((b for b in reversed(self._baud_list) if b < cur), self._baud_list[0])
+
+        idx = self.findData(nxt)
+        if idx >= 0:
+            self.setCurrentIndex(idx)
+        else:
+            self.setCurrentText(str(nxt))
+        le = self.lineEdit()
+        if le is not None:
+            le.setCursorPosition(0)
+        return nxt
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        if not self.isEnabled():
+            return
+        dy = event.angleDelta().y()
+        if dy > 0:
+            self.step_baud(1)
+        elif dy < 0:
+            self.step_baud(-1)
+        event.accept()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Up and not self.view().isVisible():
+            self.step_baud(1)
+            return
+        if event.key() == Qt.Key.Key_Down and not self.view().isVisible():
+            self.step_baud(-1)
             return
         super().keyPressEvent(event)
 
@@ -355,13 +420,29 @@ class SessionWidget(QWidget):
         self.btn_refresh_ports.setToolTip("刷新串口列表")
         self.btn_refresh_ports.clicked.connect(self.refresh_serial_ports)
 
-        self.cmb_baud = QComboBox(parent)
-        self.cmb_baud.setEditable(True)
-        for b in BAUD_RATES:
-            self.cmb_baud.addItem(str(b), b)
-        self.cmb_baud.setCurrentText("115200")
-        self.cmb_baud.setFixedWidth(88)
-        self.cmb_baud.setToolTip("波特率 (支持 1200 - 3000000，含 9600 - 921600，可手动输入)")
+        self.cmb_baud = BaudComboBox(BAUD_RATES, parent)
+        self.cmb_baud.setToolTip("波特率 (支持 1200 - 3000000，支持鼠标滚轮滑动、上下按钮及手动输入)")
+
+        baud_step_box = QWidget(parent)
+        step_lay = QVBoxLayout(baud_step_box)
+        step_lay.setContentsMargins(0, 0, 0, 0)
+        step_lay.setSpacing(1)
+        self.btn_baud_up = QPushButton("▲", baud_step_box)
+        self.btn_baud_up.setFixedSize(20, 14)
+        self.btn_baud_up.setAutoRepeat(True)
+        self.btn_baud_up.setStyleSheet("padding: 0px; font-size: 9px; min-height: 12px;")
+        self.btn_baud_up.setToolTip("切换到更高波特率")
+        self.btn_baud_up.clicked.connect(lambda: self.cmb_baud.step_baud(1))
+
+        self.btn_baud_down = QPushButton("▼", baud_step_box)
+        self.btn_baud_down.setFixedSize(20, 14)
+        self.btn_baud_down.setAutoRepeat(True)
+        self.btn_baud_down.setStyleSheet("padding: 0px; font-size: 9px; min-height: 12px;")
+        self.btn_baud_down.setToolTip("切换到更低波特率")
+        self.btn_baud_down.clicked.connect(lambda: self.cmb_baud.step_baud(-1))
+
+        step_lay.addWidget(self.btn_baud_up)
+        step_lay.addWidget(self.btn_baud_down)
 
         self.btn_auto_baud = QPushButton("测速", parent)
         self.btn_auto_baud.setToolTip("自动扫描常见波特率并选择最匹配当前数据流的波特率")
@@ -387,7 +468,7 @@ class SessionWidget(QWidget):
 
         return [
             self._group(parent, QLabel("串口:", parent), self.cmb_port, self.btn_refresh_ports),
-            self._group(parent, QLabel("波特率:", parent), self.cmb_baud, self.btn_auto_baud),
+            self._group(parent, QLabel("波特率:", parent), self.cmb_baud, baud_step_box, self.btn_auto_baud),
             self._group(parent, self.chk_dtr, self.chk_rts, self.btn_serial_adv, self.btn_serial_connect),
         ]
 
@@ -771,6 +852,8 @@ class SessionWidget(QWidget):
         self.btn_serial_connect.style().polish(self.btn_serial_connect)
         self.cmb_port.setEnabled(not connected)
         self.cmb_baud.setEnabled(not connected)
+        self.btn_baud_up.setEnabled(not connected)
+        self.btn_baud_down.setEnabled(not connected)
         self.btn_refresh_ports.setEnabled(not connected)
         self.btn_auto_baud.setEnabled(not connected)
         self.btn_serial_adv.setEnabled(not connected)

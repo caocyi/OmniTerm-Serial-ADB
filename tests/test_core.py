@@ -31,6 +31,28 @@ def test_baud_rates_range():
     assert max(BAUD_RATES) >= 921600
 
 
+def test_baud_combobox_stepping_and_width(qt_app):
+    from app.widgets.session_pane import BaudComboBox
+
+    cmb = BaudComboBox(BAUD_RATES)
+    assert cmb.currentText() == "115200"
+    assert cmb.step_baud(1) == 230400
+    assert cmb.currentText() == "230400"
+    assert cmb.step_baud(-1) == 115200
+    assert cmb.step_baud(-1) == 74880
+
+    # Custom intermediate baud rate steps cleanly to nearest higher/lower rate
+    cmb.setCurrentText("100000")
+    assert cmb.step_baud(1) == 115200
+    cmb.setCurrentText("100000")
+    assert cmb.step_baud(-1) == 74880
+
+    # Max 7-digit baud rate fits without clipping cursor
+    cmb.setCurrentText("3000000")
+    assert cmb.minimumWidth() >= 112
+    assert cmb.lineEdit().cursorPosition() == 0
+
+
 def test_timestamp_precision():
     dt = datetime(2026, 12, 15, 12, 30, 45, 123456)
     assert format_timestamp("off", dt) == ""
