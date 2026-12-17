@@ -1,0 +1,23 @@
+# Python / Virtualenv
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# PyInstaller / Build artifacts
+build/
+dist/
+*.spec
+release/
+
+# Local runtime & user logs
+logs/
+*.log
+settings.json
+
+# OS / Security artifacts
+._cache*
+Thumbs.db
+.DS_Store
